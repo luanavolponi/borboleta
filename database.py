@@ -998,6 +998,20 @@ def aplicar_importacao(dados, usuario="Importação"):
                      AND instr(lower(descricao), lower(?)) > 0""",
                 (dia, mv.get("a_partir_de") or _hoje(), mv["texto"])).rowcount
 
+        for e in dados.get("entradas_filamentos", []):
+            # Mais rolos de um filamento que ja existe (material + cor + marca): soma ao estoque em gramas
+            f = c.execute("""SELECT id, peso_rolo_g FROM filamentos WHERE lower(material)=lower(?) AND lower(cor)=lower(?)
+                             AND lower(COALESCE(marca,''))=lower(?)""",
+                          (e["material"], e["cor"], e.get("marca", ""))).fetchone()
+            if not f or not e.get("rolos"):
+                pulados += 1
+                continue
+            _mover(c, "filamento", f[0], e["rolos"] * (f[1] or 1000), e.get("motivo") or "Compra (importação)",
+                   data=e.get("data"))
+            if e.get("preco_rolo"):
+                c.execute("UPDATE filamentos SET preco_rolo=?, ativo=1 WHERE id=?", (e["preco_rolo"], f[0]))
+            n_fil += 1
+
         for e in dados.get("entradas_insumos", []):
             # Compra de mais unidades de um insumo que ja existe (pelo nome): soma ao estoque e,
             # se vier custo_unit, atualiza o custo por unidade (vale o preco da compra mais recente)
