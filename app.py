@@ -52,7 +52,7 @@ LOGO_FUNDO_AZUL = os.path.join(ASSETS, "logo-fundo-azul.png")    # versao princi
 LOGO_FUNDO_CLARO = os.path.join(ASSETS, "logo-fundo-claro.png")  # nome em azul, p/ fundo branco
 SIMBOLO = os.path.join(ASSETS, "simbolo.png")                    # B com asas
 SLOGAN = "Feito para transformar."
-VERSAO = "1.50 · 07/12/2026"  # atualizar a cada publicacao: aparece no login e no menu
+VERSAO = "1.51 · 07/12/2026"  # atualizar a cada publicacao: aparece no login e no menu
 
 AZUL = "#190A76"      # fundo principal, textos
 ROSA = "#F1287C"      # o B e titulos grandes
@@ -682,6 +682,7 @@ def _salvar_clientes_editados(chave, ids):
 # =====================================================================
 
 PG_INICIO = "🏠 Início"
+PG_PLANEJAMENTO = "📋 Planejamento"
 PG_PEDIDOS = "🧾 Pedidos"
 PG_CLIENTES = "👥 Clientes"
 PG_PRODUTOS = "🏷️ Produtos & Preços"
@@ -689,7 +690,7 @@ PG_ESTOQUE = "📦 Estoque"
 PG_FINANCEIRO = "💰 Financeiro"
 PG_INVEST = "📈 Investimento"
 PG_CONFIG = "⚙️ Configurações"
-PAGINAS = [PG_INICIO, PG_PEDIDOS, PG_CLIENTES, PG_PRODUTOS, PG_ESTOQUE, PG_FINANCEIRO, PG_INVEST, PG_CONFIG]
+PAGINAS = [PG_INICIO, PG_PLANEJAMENTO, PG_PEDIDOS, PG_CLIENTES, PG_PRODUTOS, PG_ESTOQUE, PG_FINANCEIRO, PG_INVEST, PG_CONFIG]
 
 if "pagina" not in st.session_state:
     st.session_state.pagina = PG_INICIO
@@ -720,11 +721,221 @@ with st.sidebar:
 
 
 # =====================================================================
+# 📋 Planejamento (producao e to-dos)
+# =====================================================================
+
+TIPO_EMOJI = {"Produção": "🖨️", "Orçamento": "💬", "Teste": "🧪", "Compra": "🛒", "Outro": "📌"}
+SEM_PRODUTO = "— sem produto —"
+
+
+def _rotulos_tarefa():
+    """Rotulos para os seletores: produtos, clientes e tipos (emoji + nome)."""
+    prod_rot = {SEM_PRODUTO: None}
+    prod_rot.update({p["nome"]: p["id"] for p in db.listar("produtos")})
+    cli_rot = {SEM_CLIENTE: None}
+    cli_rot.update({c["nome"]: c["id"] for c in db.listar("clientes")})
+    tipo_rot = {f"{TIPO_EMOJI.get(t, '')} {t}": t for t in db.TIPOS_TAREFA}
+    return prod_rot, cli_rot, tipo_rot
+
+
+def form_nova_tarefa(key):
+    prod_rot, cli_rot, tipo_rot = _rotulos_tarefa()
+    eu = (USUARIO or "").capitalize()
+    with st.form(f"form_tarefa_{key}", clear_on_submit=True):
+        desc = st.text_input("O que fazer *", placeholder="Ex.: Produzir chaveiros · Passar orçamento para… · Testar…")
+        a, b, c = st.columns(3)
+        tipo = a.selectbox("Tipo", list(tipo_rot))
+        resp = b.selectbox("Responsável", db.RESPONSAVEIS,
+                           index=db.RESPONSAVEIS.index(eu) if eu in db.RESPONSAVEIS else 2)
+        prazo = c.date_input("Prazo", value=None, format="DD/MM/YYYY")
+        a, b, c = st.columns([2, 1, 2])
+        prod = a.selectbox("Produto (opcional)", list(prod_rot))
+        qtd = b.number_input("Quantidade", min_value=0, step=1, help="Para tarefas de produção")
+        cli = c.selectbox("Cliente (opcional)", list(cli_rot))
+        if st.form_submit_button("➕ Adicionar tarefa", type="primary", use_container_width=True):
+            if not desc.strip():
+                st.error("Escreva o que precisa ser feito.")
+            else:
+                db.inserir("tarefas", {
+                    "tipo": tipo_rot[tipo], "descricao": desc.strip(), "produto_id": prod_rot[prod],
+                    "qtd": int(qtd), "cliente_id": cli_rot[cli], "responsavel": resp,
+                    "prazo": prazo.isoformat() if prazo else None, "status": "A fazer",
+                    "criado_em": datetime.now().strftime("%Y-%m-%d %H:%M"), "criado_por": USUARIO})
+                salvo("Tarefa adicionada!")
+                st.rerun()
+
+
+def _quando(t, hoje):
+    if t["status"] == "Feito":
+        return f"feita {fmt_data(t['feito_em'])}" if t["feito_em"] else "feita"
+    prazo = para_data(t["prazo"])
+    if not prazo:
+        return "sem prazo"
+    if prazo < hoje:
+        return f"⚠️ atrasada {(hoje - prazo).days}d"
+    if prazo == hoje:
+        return "🔔 hoje"
+    return f"em {(prazo - hoje).days} dia(s)"
+
+
+def _salvar_tarefas_editadas(chave, ids, prod_rot, cli_rot, tipo_rot):
+    """Salva na hora o que mudou na tabela de tarefas; o ✅ conclui (ou reabre) a tarefa."""
+    mudancas = (st.session_state.get(chave) or {}).get("edited_rows", {})
+    feitos, extras = [], []
+    for linha, campos in mudancas.items():
+        tid = int(ids[int(linha)])
+        dados = {}
+        for col, v in campos.items():
+            if col == "O que fazer" and _txt(v):
+                dados["descricao"] = _txt(v)
+            elif col == "Tipo" and v in tipo_rot:
+                dados["tipo"] = tipo_rot[v]
+            elif col == "Produto":
+                dados["produto_id"] = prod_rot.get(v)
+            elif col == "Qtd":
+                dados["qtd"] = int(_num(v))
+            elif col == "Cliente":
+                dados["cliente_id"] = cli_rot.get(v)
+            elif col == "Responsável":
+                dados["responsavel"] = _txt(v)
+            elif col == "Prazo":
+                dados["prazo"] = _data_iso(v)
+            elif col == "Obs":
+                dados["obs"] = _txt(v)
+        if dados:
+            db.atualizar("tarefas", tid, dados)
+        status = None
+        if "✅" in campos:
+            status = "Feito" if _bool(campos["✅"]) else "A fazer"
+        elif campos.get("Situação") in db.STATUS_TAREFA:
+            status = campos["Situação"]
+        if status:
+            extra = db.mudar_status_tarefa(tid, status)
+            if extra:
+                extras.append(extra)
+        if dados or status:
+            feitos.append((db.obter("tarefas", tid) or {}).get("descricao", ""))
+    if feitos:
+        salvo("Tarefa salva: " + "; ".join(feitos) + (" · " + "; ".join(extras) if extras else ""))
+
+
+def tabela_tarefas(tarefas, chave, compacta=False):
+    """Tabela editavel de tarefas (salva na hora). Compacta = so o essencial (para o Inicio)."""
+    if not tarefas:
+        return
+    prod_rot, cli_rot, tipo_rot = _rotulos_tarefa()
+    rot_prod = {v: k for k, v in prod_rot.items()}
+    rot_cli = {v: k for k, v in cli_rot.items()}
+    hoje = date.today()
+    df = pd.DataFrame([{
+        "✅": t["status"] == "Feito",
+        "O que fazer": t["descricao"],
+        "Tipo": f"{TIPO_EMOJI.get(t['tipo'], '')} {t['tipo']}",
+        "Produto": rot_prod.get(t["produto_id"], SEM_PRODUTO), "Qtd": int(t["qtd"] or 0),
+        "Cliente": rot_cli.get(t["cliente_id"], SEM_CLIENTE),
+        "Responsável": t["responsavel"] or "", "Prazo": para_data(t["prazo"]),
+        "Quando": _quando(t, hoje), "Situação": t["status"], "Obs": t["obs"] or "",
+        "Excluir?": False,
+    } for t in tarefas])
+    ordem = (["✅", "O que fazer", "Tipo", "Responsável", "Prazo", "Quando"] if compacta else
+             ["✅", "O que fazer", "Tipo", "Produto", "Qtd", "Cliente", "Responsável", "Prazo", "Quando",
+              "Situação", "Obs", "Excluir?"])
+    edit = st.data_editor(
+        df, hide_index=True, use_container_width=True, key=chave, column_order=ordem, disabled=["Quando"],
+        on_change=_salvar_tarefas_editadas, args=(chave, [t["id"] for t in tarefas], prod_rot, cli_rot, tipo_rot),
+        column_config={
+            "✅": st.column_config.CheckboxColumn(width="small", help="Marque quando concluir"),
+            "O que fazer": st.column_config.TextColumn(width="large", required=True),
+            "Tipo": st.column_config.SelectboxColumn(options=list(tipo_rot), required=True),
+            "Produto": st.column_config.SelectboxColumn(options=list(prod_rot)),
+            "Qtd": st.column_config.NumberColumn(min_value=0, step=1, format="%d", width="small"),
+            "Cliente": st.column_config.SelectboxColumn(options=list(cli_rot)),
+            "Responsável": st.column_config.SelectboxColumn(options=db.RESPONSAVEIS),
+            "Prazo": st.column_config.DateColumn(format="DD/MM/YYYY"),
+            "Situação": st.column_config.SelectboxColumn(options=db.STATUS_TAREFA, required=True),
+        })
+    if not compacta:
+        marcadas = [t for t, (_, r) in zip(tarefas, edit.iterrows()) if _bool(r.get("Excluir?"))]
+        if marcadas and st.button(f"🗑️ Excluir {len(marcadas)} tarefa(s) marcada(s)", key=f"{chave}_excluir"):
+            for t in marcadas:
+                db.excluir("tarefas", t["id"])
+            salvo(f"{len(marcadas)} tarefa(s) excluída(s)")
+            st.rerun()
+
+
+def tarefas_da_semana(tarefas):
+    """Abertas que pedem atencao: atrasadas, ate 7 dias, em andamento ou sem prazo."""
+    limite = (date.today() + timedelta(days=7)).isoformat()
+    return [t for t in tarefas if t["status"] != "Feito"
+            and (not t["prazo"] or t["prazo"] <= limite or t["status"] == "Fazendo")]
+
+
+def pagina_planejamento():
+    titulo("📋 Planejamento")
+    tarefas = db.listar_tarefas()
+    abertas = [t for t in tarefas if t["status"] != "Feito"]
+    feitas = [t for t in tarefas if t["status"] == "Feito"]
+    hoje = date.today()
+    atrasadas = [t for t in abertas if t["prazo"] and t["prazo"] < hoje.isoformat()]
+    semana = (hoje - timedelta(days=7)).isoformat()
+    linha_cards([
+        ("A fazer", str(sum(t["status"] == "A fazer" for t in abertas)), AZUL, ""),
+        ("Fazendo", str(sum(t["status"] == "Fazendo" for t in abertas)), LARANJA, ""),
+        ("Atrasadas", str(len(atrasadas)), VERMELHO if atrasadas else VERDE,
+         "prazo já passou" if atrasadas else "tudo em dia"),
+        ("Feitas na semana", str(sum((t["feito_em"] or "") >= semana for t in feitas)), VERDE, "últimos 7 dias"),
+    ])
+    with st.expander("➕ Nova tarefa", expanded=not abertas):
+        form_nova_tarefa("plan")
+
+    f1, f2 = st.columns(2)
+    resp = f1.multiselect("Responsável", db.RESPONSAVEIS, key="plan_resp", placeholder="Todos")
+    tipos = f2.multiselect("Tipo", db.TIPOS_TAREFA, key="plan_tipo", placeholder="Todos",
+                           format_func=lambda t: f"{TIPO_EMOJI.get(t, '')} {t}")
+
+    def filtrar(lista):
+        return [t for t in lista if (not resp or t["responsavel"] in resp or t["responsavel"] == "Os dois")
+                and (not tipos or t["tipo"] in tipos)]
+
+    st.markdown("#### 🔜 Em aberto")
+    st.caption("✏️ Edite direto na tabela (salva na hora). Marque **✅** quando concluir. Em tarefas de "
+               "**🖨️ Produção** com produto e quantidade, concluir já soma as peças em 📦 Peças prontas e tira "
+               "o filamento e os itens extras do estoque.")
+    lista = filtrar(abertas)
+    if lista:
+        tabela_tarefas(lista, f"plan_abertas_{ev()}")
+    else:
+        st.success("Nada pendente por aqui. 🎉")
+    with st.expander(f"✅ Concluídas ({len(feitas)})"):
+        st.caption("Desmarque o ✅ para reabrir uma tarefa (a produção já registrada não é desfeita).")
+        if feitas:
+            tabela_tarefas(filtrar(feitas), f"plan_feitas_{ev()}")
+        else:
+            st.caption("Nenhuma ainda.")
+
+
+# =====================================================================
 # 🏠 Inicio
 # =====================================================================
 
 def pagina_inicio():
     titulo("Painel do estúdio", slogan=True)
+
+    # ================= 0) Planejamento: o que fazer nesta semana
+    pendentes = tarefas_da_semana(db.listar_tarefas(incluir_feitas=False))
+    c_t, c_b = st.columns([4, 1], vertical_alignment="bottom")
+    c_t.markdown("### 📋 Para esta semana")
+    with c_b.popover("➕ Nova tarefa", use_container_width=True):
+        form_nova_tarefa("inicio")
+    if pendentes:
+        st.caption("Marque **✅** quando concluir (salva na hora). Lista completa em **📋 Planejamento**.")
+        tabela_tarefas(pendentes[:10], f"inicio_tarefas_{ev()}", compacta=True)
+        if len(pendentes) > 10:
+            st.caption(f"+ {len(pendentes) - 10} outra(s) em 📋 Planejamento")
+    else:
+        st.success("Nenhuma tarefa para esta semana. Use **➕ Nova tarefa** para anotar o que precisa ser feito.")
+    st.divider()
+
     c1, _ = st.columns([1, 3])
     with c1:
         mes = seletor_mes("inicio_mes", com_todos=True)
@@ -2836,6 +3047,7 @@ for _msg in st.session_state.pop("importacao_msgs", None) or []:
 
 {
     PG_INICIO: pagina_inicio,
+    PG_PLANEJAMENTO: pagina_planejamento,
     PG_PEDIDOS: pagina_pedidos,
     PG_CLIENTES: pagina_clientes,
     PG_PRODUTOS: pagina_produtos,

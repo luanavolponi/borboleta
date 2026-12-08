@@ -217,6 +217,22 @@ def init_db():
             usuario TEXT,
             quando TEXT
         );
+        CREATE TABLE IF NOT EXISTS tarefas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tipo TEXT DEFAULT 'Outro',          -- Produção, Orçamento, Teste, Compra, Outro
+            descricao TEXT NOT NULL,
+            produto_id INTEGER REFERENCES produtos(id) ON DELETE SET NULL,
+            qtd INTEGER DEFAULT 0,
+            cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL,
+            responsavel TEXT DEFAULT '',
+            prazo TEXT,
+            status TEXT DEFAULT 'A fazer',      -- A fazer, Fazendo, Feito
+            feito_em TEXT,
+            producao_registrada INTEGER DEFAULT 0,
+            obs TEXT DEFAULT '',
+            criado_em TEXT,
+            criado_por TEXT DEFAULT ''
+        );
         CREATE TABLE IF NOT EXISTS patrimonio_notas (
             chave TEXT PRIMARY KEY,            -- p<id da compra parcelada> ou l<id do lancamento a vista>
             obs TEXT DEFAULT ''
@@ -284,6 +300,8 @@ _COLUNAS = {
     "produtos": ["nome", "categoria", "filamento_id", "impressora_id", "gramas", "horas_impressao",
                  "minutos_trabalho", "custo_extra", "margem_pct", "preco_venda", "estoque_pronto",
                  "estoque_minimo", "obs", "ativo", "tipo_filamento"],
+    "tarefas": ["tipo", "descricao", "produto_id", "qtd", "cliente_id", "responsavel", "prazo", "status", "feito_em",
+                "producao_registrada", "obs", "criado_em", "criado_por"],
     "clientes": ["nome", "telefone", "instagram", "email", "cidade", "obs",
                  "cep", "endereco", "numero", "complemento", "bairro", "uf", "referencia"],
 }
@@ -806,6 +824,43 @@ def listar_parcelamentos():
     return compras
 
 
+# ---------------------------------------------------------------- planejamento (tarefas)
+
+TIPOS_TAREFA = ["Produção", "Orçamento", "Teste", "Compra", "Outro"]
+STATUS_TAREFA = ["A fazer", "Fazendo", "Feito"]
+RESPONSAVEIS = ["Luana", "Tayrone", "Os dois"]
+
+
+def listar_tarefas(incluir_feitas=True):
+    """Tarefas com nome do produto e do cliente; abertas primeiro, por prazo (sem prazo por ultimo)."""
+    sql = """SELECT t.*, COALESCE(p.nome, '') AS produto, COALESCE(cl.nome, '') AS cliente
+             FROM tarefas t LEFT JOIN produtos p ON p.id = t.produto_id
+             LEFT JOIN clientes cl ON cl.id = t.cliente_id"""
+    if not incluir_feitas:
+        sql += " WHERE t.status != 'Feito'"
+    sql += """ ORDER BY t.status = 'Feito', CASE WHEN t.status = 'Feito' THEN t.feito_em END DESC,
+               COALESCE(t.prazo, '9999-99-99'), t.id"""
+    with _conn() as c:
+        return _rows(c.execute(sql))
+
+
+def mudar_status_tarefa(tarefa_id, status):
+    """Muda a situacao. Ao concluir uma tarefa de Producao com produto e quantidade, registra a producao
+    (soma em pecas prontas e baixa filamento e extras) uma vez so. Retorna um texto do que aconteceu."""
+    t = obter("tarefas", tarefa_id)
+    if not t:
+        return ""
+    feito = status == "Feito"
+    atualizar("tarefas", tarefa_id, {"status": status, "feito_em": datetime.now().strftime("%Y-%m-%d") if feito
+                                     else None})
+    if (feito and t["tipo"] == "Produção" and t["produto_id"] and (t["qtd"] or 0) > 0
+            and not t["producao_registrada"] and obter("produtos", t["produto_id"])):
+        registrar_producao(t["produto_id"], int(t["qtd"]), motivo=f"Produção (tarefa #{tarefa_id})")
+        atualizar("tarefas", tarefa_id, {"producao_registrada": 1})
+        return f"{int(t['qtd'])} peça(s) somadas às peças prontas"
+    return ""
+
+
 def listar_patrimonio():
     """Bens do estudio = compras da categoria Equipamentos (parceladas agrupadas numa linha so)."""
     limpar = lambda d: re.sub(r"\s*\(cart[aã]o[^)]*\)", "", d or "").strip()  # noqa: E731
@@ -928,7 +983,7 @@ def saldo_caixa():
 def exportar_tabelas():
     """Todas as tabelas como {nome: lista de dicts} (para o Excel)."""
     nomes = ["clientes", "pedidos", "pedido_itens", "produtos", "filamentos", "insumos",
-             "impressoras", "lancamentos", "compras_parceladas", "despesas_fixas", "movimentos", "config"]
+             "impressoras", "lancamentos", "compras_parceladas", "despesas_fixas", "movimentos", "tarefas", "config"]
     with _conn() as c:
         return {n: _rows(c.execute(f"SELECT * FROM {n}")) for n in nomes}
 
