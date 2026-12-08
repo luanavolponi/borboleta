@@ -988,6 +988,16 @@ def aplicar_importacao(dados, usuario="Importação"):
                 _mover(c, "insumo", cur.lastrowid, i["quantidade"], "Estoque inicial (importação)")
             n_ins += 1
 
+        # Cartao mudou o dia de vencimento: parcelas ainda nao pagas, a partir de uma data, vao para o dia novo
+        n_venc = 0
+        for mv in dados.get("mudar_vencimento_cartao", []):
+            dia = int(mv["dia_novo"])
+            n_venc += c.execute(
+                """UPDATE lancamentos SET data = substr(data, 1, 8) || printf('%02d', ?)
+                   WHERE tipo = 'saida' AND COALESCE(pago, 1) = 0 AND data >= ?
+                     AND instr(lower(descricao), lower(?)) > 0""",
+                (dia, mv.get("a_partir_de") or _hoje(), mv["texto"])).rowcount
+
         for e in dados.get("entradas_insumos", []):
             # Compra de mais unidades de um insumo que ja existe (pelo nome): soma ao estoque e,
             # se vier custo_unit, atualiza o custo por unidade (vale o preco da compra mais recente)
@@ -1151,6 +1161,7 @@ def aplicar_importacao(dados, usuario="Importação"):
         resumo = (f"Importado: {n_desp} despesa(s) no Financeiro, {n_fil} filamento(s), {n_ins} insumo(s)"
                   f", {n_imp} impressora(s), {n_prod} produto(s), {n_cli} cliente(s) e {n_ped} pedido(s)"
                   + (f" · {n_dup} pedido(s) repetido(s) excluído(s)" if n_dup else "")
+                  + (f" · {n_venc} parcela(s) com vencimento novo" if n_venc else "")
                   + (f" · {pulados} item(ns) já existiam e foram pulados" if pulados else ""))
         c.execute("INSERT INTO importacoes(id, quando, resumo) VALUES (?,?,?)",
                   (dados["id"], datetime.now().strftime("%Y-%m-%d %H:%M"), resumo))
