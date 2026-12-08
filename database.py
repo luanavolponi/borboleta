@@ -988,6 +988,19 @@ def aplicar_importacao(dados, usuario="Importação"):
                 _mover(c, "insumo", cur.lastrowid, i["quantidade"], "Estoque inicial (importação)")
             n_ins += 1
 
+        for e in dados.get("entradas_insumos", []):
+            # Compra de mais unidades de um insumo que ja existe (pelo nome): soma ao estoque e,
+            # se vier custo_unit, atualiza o custo por unidade (vale o preco da compra mais recente)
+            ins = c.execute("SELECT id FROM insumos WHERE lower(nome)=lower(?)", (e["nome"],)).fetchone()
+            if not ins or not e.get("quantidade"):
+                pulados += 1
+                continue
+            _mover(c, "insumo", ins[0], e["quantidade"], e.get("motivo") or "Compra (importação)",
+                   data=e.get("data"))
+            if e.get("custo_unit") is not None:
+                c.execute("UPDATE insumos SET custo_unit=? WHERE id=?", (e["custo_unit"], ins[0]))
+            n_ins += 1
+
         for u in dados.get("atualizar_insumos", []):
             # Atualiza campos de um insumo que ja existe (pelo nome), ex.: custo por unidade
             campos = {k: u[k] for k in ("custo_unit", "estoque_minimo", "unidade", "item_extra") if k in u}
