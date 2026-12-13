@@ -52,7 +52,7 @@ LOGO_FUNDO_AZUL = os.path.join(ASSETS, "logo-fundo-azul.png")    # versao princi
 LOGO_FUNDO_CLARO = os.path.join(ASSETS, "logo-fundo-claro.png")  # nome em azul, p/ fundo branco
 SIMBOLO = os.path.join(ASSETS, "simbolo.png")                    # B com asas
 SLOGAN = "Feito para transformar."
-VERSAO = "1.51 · 07/12/2026"  # atualizar a cada publicacao: aparece no login e no menu
+VERSAO = "1.52 · 13/12/2026"  # atualizar a cada publicacao: aparece no login e no menu
 
 AZUL = "#190A76"      # fundo principal, textos
 ROSA = "#F1287C"      # o B e titulos grandes
@@ -1571,17 +1571,21 @@ def dialogo_produto(pid, cfg, medias, fils_todos, imps_todas):
         return
     ss, K, taxa = st.session_state, f"dlg_{pid}_", cfg["taxa_venda"]
     imp_padrao_rot = list(imps_todas)[0] if imps_todas else SEM_IMPRESSORA
-    if K + "ini" not in ss:
-        ss.update({
-            K + "nome": p["nome"], K + "cat": p["categoria"] or "",
-            K + "tipo": p["tipo_filamento"] if p["tipo_filamento"] in db.TIPOS_FILAMENTO else "Simples",
-            K + "fil": rotulo_por_id(fils_todos, p["filamento_id"]) or SEM_FILAMENTO,
-            K + "imp": rotulo_por_id(imps_todas, p["impressora_id"]) or imp_padrao_rot,
-            K + "g": float(p["gramas"] or 0), K + "h": float(p["horas_impressao"] or 0),
-            K + "min": float(p["minutos_trabalho"] or 0), K + "extra": float(p["custo_extra"] or 0),
-            K + "preco": float(p["preco_venda"] or 0),
-            K + "margem": float(p["margem_pct"] if p["margem_pct"] is not None else cfg["margem_padrao"]),
-            K + "ativo": bool(p["ativo"]), K + "foto_v": 0, K + "ini": True})
+    # Valores iniciais vindos do cadastro. Campo a campo (e a cada execucao): se o Streamlit tiver
+    # descartado o valor de algum campo, ele volta do cadastro em vez de dar erro.
+    iniciais = {
+        "nome": p["nome"], "cat": p["categoria"] or "",
+        "tipo": p["tipo_filamento"] if p["tipo_filamento"] in db.TIPOS_FILAMENTO else "Simples",
+        "fil": rotulo_por_id(fils_todos, p["filamento_id"]) or SEM_FILAMENTO,
+        "imp": rotulo_por_id(imps_todas, p["impressora_id"]) or imp_padrao_rot,
+        "g": float(p["gramas"] or 0), "h": float(p["horas_impressao"] or 0),
+        "min": float(p["minutos_trabalho"] or 0), "extra": float(p["custo_extra"] or 0),
+        "preco": float(p["preco_venda"] or 0),
+        "margem": float(p["margem_pct"] if p["margem_pct"] is not None else cfg["margem_padrao"]),
+        "ativo": bool(p["ativo"]), "foto_v": 0}
+    for campo, valor in iniciais.items():
+        if K + campo not in ss:
+            ss[K + campo] = valor
 
     c_foto, c_dados = st.columns([1, 2])
     with c_foto:
@@ -1603,11 +1607,11 @@ def dialogo_produto(pid, cfg, medias, fils_todos, imps_todas):
                 else:
                     ss[K + "foto_v"] += 1  # o editor volta ao inicio (a mesma foto nao e salva de novo)
                     salvo(f"Foto de {p['nome']} salva ({kb} KB)")
-                    st.rerun(scope="fragment")
+                    ss[K + "recarregar"] = True  # recarrega so no fim, depois de desenhar todos os campos
             if atual and st.button("🗑️ Remover foto", key=K + "foto_rm"):
                 db.remover_foto_produto(pid)
                 salvo("Foto removida")
-                st.rerun(scope="fragment")
+                ss[K + "recarregar"] = True
     with c_dados:
         st.text_input("Nome do produto *", key=K + "nome")
         a, b = st.columns(2)
@@ -1693,6 +1697,9 @@ def dialogo_produto(pid, cfg, medias, fils_todos, imps_todas):
             _limpar_dialogo(K)
             salvo(f"{p['nome']} excluído")
             st.rerun()
+    # Foto trocada/removida: recarrega a janela agora que todos os campos ja foram desenhados
+    if ss.pop(K + "recarregar", False):
+        st.rerun(scope="fragment")
 
 
 def pagina_produtos():
