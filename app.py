@@ -52,7 +52,7 @@ LOGO_FUNDO_AZUL = os.path.join(ASSETS, "logo-fundo-azul.png")    # versao princi
 LOGO_FUNDO_CLARO = os.path.join(ASSETS, "logo-fundo-claro.png")  # nome em azul, p/ fundo branco
 SIMBOLO = os.path.join(ASSETS, "simbolo.png")                    # B com asas
 SLOGAN = "Feito para transformar."
-VERSAO = "1.52 · 13/12/2026"  # atualizar a cada publicacao: aparece no login e no menu
+VERSAO = "1.53 · 13/12/2026"  # atualizar a cada publicacao: aparece no login e no menu
 
 AZUL = "#190A76"      # fundo principal, textos
 ROSA = "#F1287C"      # o B e titulos grandes
@@ -1688,6 +1688,14 @@ def dialogo_produto(pid, cfg, medias, fils_todos, imps_todas):
     if s2.button("Cancelar", use_container_width=True, key=K + "cancelar"):
         _limpar_dialogo(K)
         st.rerun()
+    if st.button("📑 Duplicar este produto", use_container_width=True, key=K + "duplicar",
+                 help="Cria uma cópia com os dados salvos, itens extras, preço e foto, e abre a cópia para editar"):
+        novo = db.duplicar_produto(pid)
+        _limpar_dialogo(K)
+        if novo:
+            st.session_state["abrir_produto"] = novo  # o catalogo abre a copia logo em seguida
+            salvo(f"Cópia de {p['nome']} criada!")
+        st.rerun()
     with st.expander("🗑️ Excluir produto"):
         st.caption("Os pedidos antigos continuam, com o nome do item. Se só parou de vender, prefira desligar "
                    "**Ativo**.")
@@ -1869,8 +1877,15 @@ def pagina_produtos():
             produtos = [p for p in produtos if p["ativo"]]
         minis = db.miniaturas_produtos()
 
+        # Produto recem-duplicado: abre a copia direto na janela de edicao
+        abrir = st.session_state.pop("abrir_produto", None)
+        if abrir:
+            _limpar_dialogo(f"dlg_{abrir}_")
+            dialogo_produto(abrir, cfg, medias, fils_todos, imps_todas)
+
         if vitrine:
-            st.caption("Clique em **✏️ Editar** embaixo do produto para mudar foto, dados, itens extras e preço.")
+            st.caption("Clique em **✏️ Editar** embaixo do produto para mudar foto, dados, itens extras e preço. "
+                       "Para criar uma variação, abra o produto e use **📑 Duplicar este produto**.")
             st.markdown("<style>[data-testid='stImage'] img {border-radius:12px;}</style>", unsafe_allow_html=True)
             n_col = 5
             for i in range(0, len(produtos), n_col):

@@ -1515,6 +1515,28 @@ def salvar_foto_produto(produto_id, dados):
     return round(len(foto) / 1024)
 
 
+def duplicar_produto(produto_id):
+    """Copia um produto do catalogo (dados, itens extras e foto) com o nome '... (cópia)', sem pecas prontas.
+    Retorna o id da copia."""
+    cols = [c for c in _COLUNAS["produtos"] if c != "estoque_pronto"]
+    with _conn() as c:
+        p = c.execute(f"SELECT {', '.join(cols)} FROM produtos WHERE id=?", (produto_id,)).fetchone()
+        if not p:
+            return None
+        dados = dict(p)
+        dados["nome"] = f"{dados['nome']} (cópia)"
+        dados["ativo"] = 1
+        cur = c.execute(f"INSERT INTO produtos ({', '.join(dados)}) VALUES ({', '.join('?' for _ in dados)})",
+                        list(dados.values()))
+        novo = cur.lastrowid
+        c.execute("""INSERT INTO produto_insumos(produto_id, insumo_id, qtd)
+                     SELECT ?, insumo_id, qtd FROM produto_insumos WHERE produto_id=?""", (novo, produto_id))
+        c.execute("""INSERT INTO produto_fotos(produto_id, foto, miniatura, atualizado_em)
+                     SELECT ?, foto, miniatura, ? FROM produto_fotos WHERE produto_id=?""",
+                  (novo, datetime.now().strftime("%Y-%m-%d %H:%M"), produto_id))
+    return novo
+
+
 def obter_foto(produto_id):
     with _conn() as c:
         r = c.execute("SELECT foto FROM produto_fotos WHERE produto_id=?", (produto_id,)).fetchone()
